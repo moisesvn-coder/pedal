@@ -329,7 +329,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
         <div class="field"><label for="aj-vel">Velocidade moderada (km/h)</label><input type="number" inputmode="decimal" id="aj-vel" min="5" max="80" step="0.5"></div>
         <div class="field"><label for="aj-pot">Potência moderada (W)</label><input type="number" inputmode="numeric" id="aj-pot" min="20" max="600" step="5"></div>
       </div>
-      <span class="sub">Ficam só neste celular. A bolinha guia parte da potência moderada: o treino leve pede 70% dela; o pesado, 130%. No perfil de treinos curtos, forte e pesado seguem watts fixos: tiros de 180 e 200 W, com recuperação a 70 e 60 W. Sem potência na bike, ela usa a velocidade.</span></div>
+      <span class="sub">Ficam só neste celular. A bolinha guia parte da potência moderada: o treino leve pede 70% dela; o pesado, 130%. No perfil de treinos curtos, forte e pesado seguem watts fixos: tiros de 180 e 200 W, com recuperação a 70 e 60 W. No perfil de treinos de força, os tiros pedem 135% (forte) e 150% (pesado). Sem potência na bike, ela usa a velocidade.</span></div>
     <div class="field" hidden><label>Minhas metas</label>
       <div class="grade-metas">
         <div class="field"><label for="aj-tm">Por treino: minutos</label><input type="number" inputmode="numeric" id="aj-tm" min="1" max="600" step="1"></div>
@@ -1121,7 +1121,7 @@ const ptsTreino = (d, i, u) => Math.round(d.min * i.fator * fatorCarga(u === und
 const ptsPersonal = u => Math.round(metaSemana(u) / 3 * 10) / 10;
 const ehPersonal = p => String(p.treinoId || "") === "personal";
 /* Durações e gosto por perfil: p1 prefere treinos curtos e intensos; p2, mais longos. */
-const GOSTOS = {p1:{min:[13, 20, 30], gosto:"curto"}, p2:{min:[20, 30, 40], gosto:"longo"}};
+const GOSTOS = {p1:{min:[13, 20, 30], gosto:"curto"}, p2:{min:[20, 25, 30], gosto:"curto"}};
 function dursDe(u){ const m = (GOSTOS[String(u)] || {min:[20, 35, 50]}).min; return [{id:"curto", nome:"Curto", min:m[0]}, {id:"medio", nome:"Médio", min:m[1]}, {id:"longo", nome:"Longo", min:m[2]}]; }
 /* Watts fixos por perfil (06/12/2026): p1 (Moisés) treina curto e intenso, com picos de 180–200 W e recuperação ativa
    de 60–70 W. Forte = tiros de 2 min (1:1); pesado = tiros de 1 min (1:1), como o protocolo 10 × 1 min de Little/Gibala.
@@ -1130,7 +1130,13 @@ const WATTS_PERFIL = {p1:{aq:[60, 120], des:[90, 55],
   forte:{alto:180, baixo:70, passo:120, txt:"tiros de 2 min a 180 W, 2 min a 70 W"},
   pesado:{alto:200, baixo:60, passo:60, txt:"tiros de 1 min a 200 W, 1 min a 60 W"}}};
 const wattsDe = (u, id) => { const w = WATTS_PERFIL[String(u)]; return w && w[id] ? Object.assign({aq:w.aq, des:w.des}, w[id]) : null; };
-const formatoDe = i => { const w = wattsDe(S.eu, i.id); return w ? w.txt : i.formato; };
+/* Força por perfil (31/12/2026): p2 treina menos tempo com mais carga, em tiros de 1 min com giro baixo (1:1).
+   alto e baixo são frações da potência moderada da própria pessoa, não watts fixos. */
+const FORCA_PERFIL = {p2:{aq:240,
+  forte:{alto:1.35, baixo:.6, passo:60, cad:[60, 70], txt:"tiros de 1 min com carga, 1 min leve"},
+  pesado:{alto:1.5, baixo:.6, passo:60, cad:[60, 70], txt:"tiros de 1 min com muita carga, 1 min leve"}}};
+const forcaDe = (u, id) => { const w = FORCA_PERFIL[String(u)]; return w && w[id] ? Object.assign({aq:w.aq}, w[id]) : null; };
+const formatoDe = i => { const w = wattsDe(S.eu, i.id) || forcaDe(S.eu, i.id); return w ? w.txt : i.formato; };
 const INTS = [
   {id:"leve", nome:"Leve", fator:.5, vel:.8, tema:"verde", cor:"#0B6E6A", guia:"#FFFFFF", eu:"#FFD23F", festa:["#FFFFFF","#FFD23F","#FF7A59","#B5A6FF"], fala:"dá para conversar", formato:"ritmo constante"},
   {id:"moderado", nome:"Moderado", fator:1, vel:1, tema:"roxo", cor:"#5B3FD9", guia:"#FFFFFF", eu:"#FFD23F", festa:["#FFFFFF","#FFD23F","#FF7A59","#7FE0D8"], fala:"só frases curtas", formato:"degraus suaves"},
@@ -1184,6 +1190,15 @@ function montarSegs(d, i){
     let t = aq, forte = true;
     while(t < fimMain){ const f = Math.min(fimMain, t + W.passo), v = fr(forte ? W.alto : W.baixo); segs.push({ini:t, fim:f, f0:v, f1:v, nome: forte ? "Tiro forte" : "Recuperação", cad: forte ? [85, 100] : [65, 80]}); t = f; forte = !forte; }
     segs.push({ini:fimMain, fim:T, f0:fr(W.des[0]), f1:fr(W.des[1]), nome:"Desaquecimento", cad:[65, 80]});
+    return segs;
+  }
+  const F = forcaDe(S.eu, i.id);
+  if(F){
+    const fim = T - F.aq;
+    segs.push({ini:0, fim:F.aq, f0:.5, f1:.9, nome:"Aquecimento", cad:[70, 80]});
+    let t = F.aq, forte = true;
+    while(t < fim){ const f = Math.min(fim, t + F.passo), v = forte ? F.alto : F.baixo; segs.push({ini:t, fim:f, f0:v, f1:v, nome: forte ? "Tiro de força" : "Recuperação", cad: forte ? F.cad : [65, 80]}); t = f; forte = !forte; }
+    segs.push({ini:fim, fim:T, f0:.6, f1:.45, nome:"Desaquecimento", cad:[65, 80]});
     return segs;
   }
   segs.push({ini:0, fim:aq, f0:.5, f1:base * .9, nome:"Aquecimento", cad:[70, 80]});
