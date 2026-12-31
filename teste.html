@@ -441,7 +441,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
       <label class="eyebrow" for="cl-txt">Peça ao Claude</label>
       <div class="field" id="cl-ligar" hidden><span class="sub">Cole aqui o endereço do script do Claude. É uma vez só.</span><input type="text" id="cl-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Endereço do script do Claude" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn" id="cl-ligar-ok">Ligar o Claude</button><p class="msg" id="cl-ligar-msg" role="status" hidden></p></div>
       <div id="cl-conversa" aria-live="polite"></div>
-      <div class="cl-sug" id="cl-sug"><button>Hoje só tenho 15 minutos</button><button>Quero tiros mais leves</button><button>Como foi a minha semana?</button></div>
+      <div class="cl-sug" id="cl-sug"><button>Hoje só tenho 15 minutos</button><button>Quero registrar um treino que já fiz</button><button>Como foi a minha semana?</button></div>
       <div class="cl-linha" id="cl-linha"><textarea id="cl-txt" rows="2" maxlength="600" placeholder="O que você quer mudar?"></textarea><button class="btn" id="cl-enviar">Pedir</button></div>
       <span class="sub">Ele propõe e você confirma. O pedido e os dados de treino vão para o Claude responder.</span>
     </div>
@@ -1625,16 +1625,29 @@ $("pl-ok").addEventListener("click", async () => {
 });
 $("pl-padrao").addEventListener("click", () => { PV.pl = copiaDe(padraoDe(PV.u)); PV.sujo = JSON.stringify(PV.pl) !== JSON.stringify(planoDe(PV.u)); renderPlano(); plMsg(PV.sujo ? "Plano original na tela. Toque em Salvar para valer." : "Já é o plano original."); });
 
+const diaIso = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+/* Treino feito fora do aplicativo: vira um registro igual aos outros, sem potência nem giro, porque não foram medidos. */
+function lerRegistro(m){
+  if(!m || !S.perfis.some(p => String(p.id) === String(m.quem)) || !/^\d{4}-\d{2}-\d{2}$/.test(m.dia)) return null;
+  const u = String(m.quem), pers = m.tipo === "personal", i = INTS.find(x => x.id === m.tipo), min = Math.round(+m.minutos), hoje = diaIso(Date.now());
+  const meio = new Date(m.dia + "T12:00:00"), ts = m.dia === hoje ? Date.now() : meio.getTime();
+  if(!isFinite(ts) || diaIso(ts) !== m.dia || m.dia > hoje || ts < Date.now() - 29 * 864e5 || (!pers && (!i || !(min >= 1 && min <= 180)))) return null;
+  const conta = pers ? ptsPersonal(u) : ptsTreino({min}, i, u), dito = Math.round(+m.pontos * 10) / 10, pts = dito > 0 && dito <= 150 ? dito : conta;
+  const nome = pers ? "Treino com o personal" : `Registrado à mão · ${i.nome}`;
+  return {linha:`Registrar · ${nomeDe(u)}, ${new Date(ts).toLocaleDateString("pt-BR", {day:"numeric", month:"short"})}: ${pers ? "personal" : min + " min, " + i.nome.toLowerCase()}, ${fmtPts(pts)} pontos${pts !== conta ? ` (pela regra seriam ${fmtPts(conta)})` : ""}`,
+    reg:{id:uid("r"), uid:u, ts, dur:pers ? 0 : min * 60, dist:0, kj:0, potMed:0, potMax:0, cadMed:0, velMed:0, fcMed:null, treino:nome, treinoId:pers ? "personal" : "manual", aderencia:null, serie:{p:[], c:[], x:{pts, en:0}}, passo:5}};
+}
 function contextoClaude(){
   const u = String(S.eu), dia = ts => new Date(ts).toLocaleDateString("pt-BR"), ini = Date.now() - 28 * 864e5;
-  return {hoje:new Date().toLocaleDateString("pt-BR", {weekday:"long", day:"numeric", month:"long", year:"numeric"}), quem:u,
-    planos:S.perfis.map(p => { const pl = planoDe(p.id); return {id:String(p.id), nome:p.nome, unidade_da_carga: pl.un === "w" ? "watts" : "% da potência moderada", prefere:pl.gosto, valores:Object.fromEntries(CAMPOS.map(c => [c, lerCampo(pl, c)])), limites:Object.fromEntries(CAMPOS.map(c => [c, limiteDe(pl, c).slice(0, 2)]))}; }),
+  return {hoje:new Date().toLocaleDateString("pt-BR", {weekday:"long", day:"numeric", month:"long", year:"numeric"}), hoje_iso:diaIso(Date.now()), registra_treino:true, quem:u,
+    planos:S.perfis.map(p => { const pl = planoDe(p.id); return {id:String(p.id), nome:p.nome, unidade_da_carga: pl.un === "w" ? "watts" : "% da potência moderada", prefere:pl.gosto, multiplicador_de_pontos:fatorCarga(p.id), pontos_do_personal:ptsPersonal(p.id), valores:Object.fromEntries(CAMPOS.map(c => [c, lerCampo(pl, c)])), limites:Object.fromEntries(CAMPOS.map(c => [c, limiteDe(pl, c).slice(0, 2)]))}; }),
     potencia_moderada_w:potModerada(), semana:{pontos:cargaSemana(u), meta:metaSemana(u), treinos:treinosNaSemana(u)},
     ultimas_4_semanas:S.pedaladas.filter(p => String(p.uid) === u && p.ts >= ini).slice(0, 20).map(p => ({data:dia(p.ts), treino:p.treino, minutos:Math.round((p.dur || 0) / 60), pontos:Math.round(cargaDe(p) * 10) / 10, potencia_media:p.potMed || null, giro_medio:p.cadMed || null, seguiu_a_meta_pct:p.aderencia == null ? null : p.aderencia}))};
 }
 /* Transforma a resposta em proposta válida: campo desconhecido é ignorado e valor fora do limite é cortado. */
 function lerProposta(j){
-  const out = {linhas:[], planos:[], hoje:null};
+  const out = {linhas:[], planos:[], regs:[], hoje:null};
+  (Array.isArray(j.registrar) ? j.registrar : []).slice(0, 7).forEach(m => { const g = lerRegistro(m); if(g){ out.regs.push(g.reg); out.linhas.push(g.linha); } });
   S.perfis.forEach(p => {
     const u = String(p.id), at = planoDe(u), pl = copiaDe(at);
     (Array.isArray(j.mudancas) ? j.mudancas : []).forEach(m => { if(m && String(m.quem) === u && CAMPOS.includes(m.campo) && isFinite(m.valor)) porCampo(pl, m.campo, m.valor); });
@@ -1648,7 +1661,7 @@ function lerProposta(j){
 }
 function renderClaude(){
   $("cl-conversa").innerHTML = PV.conversa.map(m => `<div class="${m.role === "user" ? "cl-eu" : "cl-ele"}">${esc(m.content)}</div>`).join("") + (PV.ocupado ? `<div class="cl-ele">Pensando…</div>` : "") +
-    (PV.prop ? `<div class="cl-prop"><b>Mudança proposta</b><ul>${PV.prop.linhas.map(l => `<li>${esc(l)}</li>`).join("")}</ul><div class="linha-btn"><button class="btn" data-cl="sim">Aplicar</button><button class="btn fantasma" data-cl="nao">Não mudar</button></div></div>` : "");
+    (PV.prop ? `<div class="cl-prop"><b>Confira antes de aplicar</b><ul>${PV.prop.linhas.map(l => `<li>${esc(l)}</li>`).join("")}</ul><div class="linha-btn"><button class="btn" data-cl="sim">Aplicar</button><button class="btn fantasma" data-cl="nao">Não mudar</button></div></div>` : "");
   const lig = !!claudeUrl(); $("cl-ligar").hidden = lig; $("cl-linha").hidden = !lig;
   $("cl-sug").hidden = !lig || PV.conversa.length > 0; $("cl-enviar").disabled = PV.ocupado;
 }
@@ -1690,6 +1703,11 @@ $("cl-conversa").addEventListener("click", async ev => {
   if(PV.sujo && p.planos.length){ PV.prop = p; plMsg("Salve ou desfaça as mudanças da tela antes de aplicar."); return renderClaude(); }
   let txt = ""; renderClaude();
   for(const x of p.planos) txt = await guardarPlano(x.u, x.pl);
+  if(p.regs.length){
+    let pior = "ok"; for(const g of p.regs){ const st = await gravarPedalada(g); if(st !== "ok") pior = st; }
+    renderTudo(); const us = [...new Set(p.regs.map(g => g.uid))];
+    txt = (txt ? txt + " " : "") + (pior === "ok" ? "Treino registrado." : pior === "pendente" ? "Treino guardado neste celular; vai para a planilha quando houver internet." : "Treino registrado só neste celular.") + " " + us.map(u => `${nomeDe(u)}: ${fmtPts(cargaSemana(u))} de ${metaSemana(u)} pontos na semana.`).join(" ");
+  }
   if(p.hoje){ S.hojeMin = p.hoje.min; }
   PV.conversa.push({role:"assistant", content:txt || "Pronto, o treino de hoje está montado."}); renderClaude();
   if(p.hoje){ abrirIntro(3); INTRO.dur = "hoje"; INTRO.int = p.hoje.int; renderStory(false); }
