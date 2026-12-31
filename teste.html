@@ -439,9 +439,10 @@ input[type=number]{font-variant-numeric:tabular-nums}
     <div class="seg" id="pl-quem" role="group" aria-label="Treino de quem"></div>
     <div class="card cl">
       <label class="eyebrow" for="cl-txt">Peça ao Claude</label>
+      <div class="field" id="cl-ligar" hidden><span class="sub">Cole aqui o endereço do script do Claude. É uma vez só.</span><input type="text" id="cl-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Endereço do script do Claude" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn" id="cl-ligar-ok">Ligar o Claude</button><p class="msg" id="cl-ligar-msg" role="status" hidden></p></div>
       <div id="cl-conversa" aria-live="polite"></div>
       <div class="cl-sug" id="cl-sug"><button>Hoje só tenho 15 minutos</button><button>Quero tiros mais leves</button><button>Como foi a minha semana?</button></div>
-      <div class="cl-linha"><textarea id="cl-txt" rows="2" maxlength="600" placeholder="O que você quer mudar?"></textarea><button class="btn" id="cl-enviar">Pedir</button></div>
+      <div class="cl-linha" id="cl-linha"><textarea id="cl-txt" rows="2" maxlength="600" placeholder="O que você quer mudar?"></textarea><button class="btn" id="cl-enviar">Pedir</button></div>
       <span class="sub">Ele propõe e você confirma. O pedido e os dados de treino vão para o Claude responder.</span>
     </div>
     <div id="pl-form"></div>
@@ -518,12 +519,14 @@ const S = {
   view:"pedalar", quem:"todos", periodo: LS.get("pd.periodo", 12),
   editando:null, aberto:null, confirmar:null, sincronizando:false
 };
+const RE_SCRIPT = /^https:\/\/script\.google(usercontent)?\.com\/\S+$/;
 /* Link de configuração: ?api=<endereço>&eu=<perfil> grava neste aparelho e some da barra de endereço. */
 try{
   const q = new URLSearchParams(location.search), a = q.get("api"), e = q.get("eu");
   if(a && /^https:\/\/script\.google(usercontent)?\.com\//.test(a)) LS.set("pd.api", a);
   if(e && /^[\w-]{1,20}$/.test(e)){ S.eu = e; LS.set("pd.eu", e); }
-  if(a || e) history.replaceState(null, "", location.pathname);
+  const c = q.get("claude"); if(c && RE_SCRIPT.test(c)) LS.set("pd.claude", c);
+  if(a || e || c) history.replaceState(null, "", location.pathname);
 }catch(e){}
 const META_PADRAO = {treinoMin:30, treinoKcal:200, semanaMin:90, semanaKcal:600};
 function metaDe(u){ const m = S.metas[String(u)] || {}, o = {}; for(const k in META_PADRAO) o[k] = +m[k] > 0 ? +m[k] : META_PADRAO[k]; return o; }
@@ -541,8 +544,14 @@ function setSync(txt, alerta){ const el = $("sync"); el.textContent = txt; el.cl
 const apiUrl = () => String(LS.get("pd.api", "") || "").trim();
 function salvarCache(){ LS.set("pd.perfis", S.perfis); LS.set("pd.treinos", S.treinos); LS.set("pd.pedaladas", S.pedaladas); LS.set("pd.fila", S.fila); LS.set("pd.metas", S.metas); }
 
-async function api(acao, dado){
-  const url = apiUrl(); if(!url) throw new Error("sem-endereco");
+/* O Claude responde por um script próprio, separado da planilha. O endereço é digitado uma vez e segue pela planilha para o outro celular. */
+function claudeUrl(){
+  const l = String(LS.get("pd.claude", "") || "").trim(); if(RE_SCRIPT.test(l)) return l;
+  const t = S.treinos.find(x => String(x.id) === "config-claude"), u = t && t.blocos && t.blocos[0] && t.blocos[0].url;
+  return RE_SCRIPT.test(u || "") ? u : "";
+}
+async function api(acao, dado, outra){
+  const url = outra || apiUrl(); if(!url) throw new Error("sem-endereco");
   let r;
   if(acao === "tudo") r = await fetch(url + (url.includes("?") ? "&" : "?") + "acao=tudo&t=" + Date.now(), {cache:"no-store"});
   else r = await fetch(url, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify({acao, dado})});
@@ -1139,7 +1148,7 @@ function renderAjustes(){
   const outro = S.perfis.find(p => String(p.id) !== String(S.eu));
   const temLink = !!(apiUrl() && S.eu && outro && /^https?:/.test(location.protocol));
   $("aj-link-box").hidden = !temLink;
-  if(temLink) $("aj-link").value = `${location.origin}${location.pathname}?api=${encodeURIComponent(apiUrl())}&eu=${encodeURIComponent(outro.id)}`;
+  if(temLink) $("aj-link").value = `${location.origin}${location.pathname}?api=${encodeURIComponent(apiUrl())}&eu=${encodeURIComponent(outro.id)}${claudeUrl() ? "&claude=" + encodeURIComponent(claudeUrl()) : ""}`;
 }
 const AJ = {nome:false, metas:false};
 function abrirAjustes(){ renderAjustes(); $("ajustes").hidden = false; $("ajustes").scrollIntoView({block:"start"}); }
@@ -1157,7 +1166,7 @@ const PLANO_GERAL = {semana:150, treinos:3, min:[20, 35, 50], gosto:"longo", un:
 const LIMITES = {semana:[30, 400, 5], treinos:[1, 7, 1], curto:[10, 90, 1], medio:[10, 90, 1], longo:[10, 90, 1],
   w:{alto:[60, 300, 5], baixo:[30, 150, 5]}, pct:{alto:[100, 170, 5], baixo:[30, 90, 5]}, passo:[30, 300, 30]};
 const copiaDe = o => JSON.parse(JSON.stringify(o));
-const ehPlano = t => /^plano-/.test(String(t && t.id));
+const ehPlano = t => /^(plano|config)-/.test(String(t && t.id));
 const padraoDe = u => PLANO_PADRAO[String(u)] || PLANO_GERAL;
 const CAMPOS = ["semana","treinos","curto","medio","longo","forte_alto","forte_baixo","forte_passo","pesado_alto","pesado_baixo","pesado_passo"];
 function limiteDe(pl, c){ const [a, b] = c.split("_"); return !b ? LIMITES[a] : b === "passo" ? LIMITES.passo : LIMITES[pl.un][b]; }
@@ -1640,23 +1649,38 @@ function lerProposta(j){
 function renderClaude(){
   $("cl-conversa").innerHTML = PV.conversa.map(m => `<div class="${m.role === "user" ? "cl-eu" : "cl-ele"}">${esc(m.content)}</div>`).join("") + (PV.ocupado ? `<div class="cl-ele">Pensando…</div>` : "") +
     (PV.prop ? `<div class="cl-prop"><b>Mudança proposta</b><ul>${PV.prop.linhas.map(l => `<li>${esc(l)}</li>`).join("")}</ul><div class="linha-btn"><button class="btn" data-cl="sim">Aplicar</button><button class="btn fantasma" data-cl="nao">Não mudar</button></div></div>` : "");
-  $("cl-sug").hidden = PV.conversa.length > 0; $("cl-enviar").disabled = PV.ocupado;
+  const lig = !!claudeUrl(); $("cl-ligar").hidden = lig; $("cl-linha").hidden = !lig;
+  $("cl-sug").hidden = !lig || PV.conversa.length > 0; $("cl-enviar").disabled = PV.ocupado;
 }
-const ERRO_CLAUDE = {limite:"O limite de pedidos de hoje acabou. A tela abaixo continua funcionando.", chave:"Falta a chave do Claude no script da planilha.", credito:"O crédito do Claude acabou ou a chave não vale mais."};
+const ERRO_CLAUDE = {limite:"O limite de pedidos de hoje acabou. A tela abaixo continua funcionando.", chave:"Falta a chave no script do Claude.", credito:"O crédito do Claude acabou ou a chave não vale mais."};
 async function pedirClaude(txt){
   txt = String(txt || "").trim(); if(!txt || PV.ocupado) return;
-  if(!apiUrl()){ PV.conversa.push({role:"assistant", content:"Ligue a planilha em Ajustes para usar o Claude.", erro:true}); return renderClaude(); }
   PV.prop = null; PV.conversa.push({role:"user", content:txt}); PV.ocupado = true; $("cl-txt").value = ""; renderClaude();
   try{
     const hist = PV.conversa.filter(m => !m.erro).slice(-9); while(hist.length && hist[0].role !== "user") hist.shift();
-    const j = (await api("claude", {mensagens:hist.map(m => ({role:m.role, content:m.content})), contexto:contextoClaude()})).claude;
+    const j = (await api("claude", {mensagens:hist.map(m => ({role:m.role, content:m.content})), contexto:contextoClaude()}, claudeUrl())).claude;
     if(!j || typeof j.resposta !== "string") throw new Error("sem-claude");
     PV.conversa.push({role:"assistant", content:j.resposta}); PV.prop = lerProposta(j);
   }catch(e){
     PV.conversa[PV.conversa.length - 1].erro = true;
-    PV.conversa.push({role:"assistant", erro:true, content:ERRO_CLAUDE[e.message] || (navigator.onLine === false ? "Sem internet agora. Tente de novo depois." : "Não consegui falar com o Claude. Confira se o script da planilha já foi atualizado. A tela abaixo continua funcionando.")});
+    PV.conversa.push({role:"assistant", erro:true, content:ERRO_CLAUDE[e.message] || (navigator.onLine === false ? "Sem internet agora. Tente de novo depois." : "Não consegui falar com o Claude. Detalhe: " + erroTxt(e).slice(0, 160) + ". A tela abaixo continua funcionando.")});
   }finally{ PV.ocupado = false; renderClaude(); }
 }
+$("cl-ligar-ok").addEventListener("click", async () => {
+  const v = $("cl-url").value.trim(), m = $("cl-ligar-msg"), b = $("cl-ligar-ok"), diz = t => { m.hidden = false; m.textContent = t; };
+  if(!RE_SCRIPT.test(v) || !/\/exec$/.test(v)) return diz("O endereço começa com https://script.google.com/macros/s/ e termina em /exec.");
+  b.disabled = true; b.textContent = "Conferindo…";
+  try{
+    const j = await api("teste", {}, v);
+    if(j.servico !== "claude") return diz("Esse endereço é de outro script. Use o do script do Claude.");
+    if(!j.chave) return diz("O script respondeu, mas falta a chave nele.");
+    LS.set("pd.claude", v); m.hidden = true;
+    const corpo = {id:"config-claude", nome:"Endereço do Claude", blocos:[{seg:60, tipo:"livre", alvo:0, url:v}], ordem:9e12, autor:S.eu, atualizado:Date.now()};
+    S.treinos = S.treinos.filter(t => String(t.id) !== corpo.id).concat(corpo); enviar("salvarTreino", corpo);
+    PV.conversa.push({role:"assistant", content:"Tudo ligado. O que você quer mudar?", erro:true}); renderClaude();
+  }catch(e){ diz("O script não respondeu. Confira se o acesso está como \"Qualquer pessoa\". Detalhe: " + erroTxt(e).slice(0, 160)); }
+  finally{ b.disabled = false; b.textContent = "Ligar o Claude"; }
+});
 $("cl-enviar").addEventListener("click", () => pedirClaude($("cl-txt").value));
 $("cl-sug").addEventListener("click", ev => { const b = ev.target.closest("button"); if(b) pedirClaude(b.textContent); });
 $("cl-conversa").addEventListener("click", async ev => {
